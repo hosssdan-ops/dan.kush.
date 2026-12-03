@@ -1,0 +1,1155 @@
+# Relevé exact des modifications — version 1.6 → 1.8
+# (lignes « - » : avant ; lignes « + » : après). Les pages intégrées à server.js sont comparées fichier par fichier.
+
+################ server.js
+@@ -3,7 +3,7 @@
+  * VERSION TOUT-EN-UN — ne modifiez pas ce fichier à la main (généré par build-standalone.js)
+  * Boutique Telegram Mini App — serveur sans dépendance (Node.js 18+)
+  * - Sert la mini-app (/) et le panel admin (/admin)
+- * - API JSON + stockage dans data/db.json + images dans public/uploads
++ * - API JSON + stockage dans data/db.json + fichiers importés dans data/uploads (dossier réglable : DATA_DIR)
+  * - Bot Telegram (long polling) avec bouton "Ouvrir la boutique"
+  * - Envoi des commandes sur WhatsApp (CallMeBot, WhatsApp Cloud API ou lien wa.me) ou Signal (lien signal.me)
+  * - News, notifications d'accueil, statistiques de visites, fichier clients exportable
+@@ -13,17 +13,19 @@
+ const path = require('path');
+ const crypto = require('crypto');
+ const net = require('net');
++const { pipeline } = require('stream');
+ 
+ loadEnv(path.join(__dirname, '.env'));
+ 
+-const APP_VERSION = '1.6 — sécurité (en-têtes, anti-scan, limites, IP admin)';
++const APP_VERSION = '1.8 — Render (disque, sonde de santé), cas limites, alertes de connexion';
+ 
+ const CFG = {
+   port: Number(process.env.PORT) || 3000,
+   adminPassword: process.env.ADMIN_PASSWORD || 'admin123',
+   adminPhone: (process.env.ADMIN_PHONE || '').replace(/\D/g, ''),
+   botToken: (process.env.BOT_TOKEN || '').trim(),
+-  webappUrl: (process.env.WEBAPP_URL || '').trim().replace(/\/+$/, ''),
++  // Sur Render, l'adresse publique du service est fournie d'office (RENDER_EXTERNAL_URL) : WEBAPP_URL devient facultatif
++  webappUrl: (process.env.WEBAPP_URL || process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, ''),
+   adminChatId: (process.env.TELEGRAM_ADMIN_CHAT_ID || '').trim(),
+   requireTelegram: process.env.REQUIRE_TELEGRAM === 'true',
+   // IDs Telegram ayant l'accès admin direct (en plus de ceux ajoutés dans le panel)
+@@ -39,12 +41,25 @@
+ // Version « tout-en-un » : remplis automatiquement par build-standalone.js
+ let EMBEDDED_DB = {"settings":{"shopName":"SAM COFFEE SHOP","tagline":"Boutique premium • Livraison rapide","logo":"","whatsapp":"","deliveryFee":4.9,"freeDeliveryFrom":60,"minOrder":0,"cartNote":"Après validation, votre commande est transmise sur WhatsApp pour finaliser le paiement et la livraison.","reviewsEnabled":true,"adminTelegramIds":[],"theme":{"preset":"cyber","accent":"#00f0ff","accent2":"#b44cff","gramColor":"#00f0ff","priceColor":"#39ff88","bgColor":"#05060f","bgImage":"","overlay":0.55,"blur":14,"panelOpacity":0.45,"glow":1,"animatedBg":true}},"categories":[{"id":"c-the","name":"Thés","image":"/uploads/demo-the.svg"},{"id":"c-cafe","name":"Cafés","image":"/uploads/demo-cafe.svg"},{"id":"c-epices","name":"Épices","image":"/uploads/demo-epices.svg"}],"products":[{"id":"p-matcha","name":"Matcha Cérémonial","categoryId":"c-the","description":"Matcha japonais grade cérémonial, broyé à la meule de pierre. Notes végétales intenses et douceur umami.","image":"/uploads/demo-p-matcha.svg","video":"","options":[{"grams":30,"price":18},{"grams":100,"price":49}],"badge":"TOP","active":true},{"id":"p-sencha","name":"Sencha Premium","categoryId":"c-the","description":"Thé vert japonais aux notes fraîches et iodées. Parfait infusé à 70 °C pendant 1 minute.","image":"/uploads/demo-p-sencha.svg","video":"","options":[{"grams":50,"price":9.9},{"grams":100,"price":17.9},{"grams":250,"price":39}],"badge":"","active":true},{"id":"p-ethiopie","name":"Éthiopie Yirgacheffe","categoryId":"c-cafe","description":"Café de spécialité torréfié artisanalement. Arômes floraux, agrumes et bergamote.","image":"/uploads/demo-p-ethiopie.svg","video":"","options":[{"grams":250,"price":14.5},{"grams":500,"price":26},{"grams":1000,"price":48}],"badge":"NOUVEAU","active":true},{"id":"p-espresso","name":"Espresso Neon Blend","categoryId":"c-cafe","description":"Assemblage intense pour espresso : chocolat noir, noisette grillée, crema dense.","image":"/uploads/demo-p-espresso.svg","video":"","options":[{"grams":250,"price":12.9},{"grams":1000,"price":44}],"badge":"","active":true},{"id":"p-safran","name":"Safran d'Iran","categoryId":"c-epices","description":"Pistils de safran catégorie I, récolte manuelle. Pouvoir colorant et aromatique exceptionnel.","image":"/uploads/demo-p-safran.svg","video":"","options":[{"grams":1,"price":9.9},{"grams":5,"price":42}],"badge":"RARE","active":true},{"id":"p-kampot","name":"Poivre de Kampot","categoryId":"c-epices","description":"Poivre noir IGP du Cambodge, notes chaudes et florales. À moudre au dernier moment.","image":"/uploads/demo-p-kampot.svg","video":"","options":[{"grams":50,"price":8.5},{"grams":100,"price":15}],"badge":"","active":true}],"reviews":[{"id":"r1","name":"Sarah M.","rating":5,"text":"Livraison ultra rapide et produits de très grande qualité. Le matcha est incroyable !","date":"2026-09-02","approved":true},{"id":"r2","name":"Karim B.","rating":5,"text":"Commande simple via WhatsApp, réponse en quelques minutes. Je recommande à 100 %.","date":"2026-08-27","approved":true},{"id":"r3","name":"Julie D.","rating":4,"text":"Très bon café, bien emballé. Petit délai de livraison mais service au top.","date":"2026-08-15","approved":true},{"id":"r4","name":"Lucas P.","rating":5,"text":"Le safran est d'une qualité rare. Boutique sérieuse, je repasserai commande.","date":"2026-07-30","approved":true}],"socials":[{"id":"s1","type":"instagram","label":"Instagram","handle":"@neonleaf","url":"https://instagram.com/"},{"id":"s2","type":"tiktok","label":"TikTok","handle":"@neonleaf","url":"https://tiktok.com/"},{"id":"s3","type":"telegram","label":"Canal Telegram","handle":"@neonleaf","url":"https://t.me/"},{"id":"s4","type":"snapchat","label":"Snapchat","handle":"neonleaf","url":"https://snapchat.com/"}],"orders":[],"auth":{"phone":"+212777300420","passwordHash":"scrypt$f930b4b5786785cf60443194fa5a9ac7$1ca1df76638062c54250c76e8694c0d33b03d38b8d8d292bff4250e442e363a9"}};
+ 
+-const DATA_DIR = path.join(__dirname, 'data');
++/*
++ * Tout ce que la boutique écrit (base + images et vidéos importées) vit dans UN seul dossier : DATA_DIR.
++ * Un disque persistant Render monté sur ce dossier conserve donc tout. Avant, les fichiers importés allaient
++ * dans public/uploads, hors du disque : ils étaient effacés à chaque redémarrage même avec un disque.
++ */
++const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
+ const DB_FILE = path.join(DATA_DIR, 'db.json');
+ const PUBLIC_DIR = path.join(__dirname, 'public');
+-const UPLOAD_DIR = path.join(PUBLIC_DIR, 'uploads');
+-fs.mkdirSync(DATA_DIR, { recursive: true });
+-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
++const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
++try {
++  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 }); // données clients : lisibles par le seul compte du serveur
++  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
++} catch (e) {
++  console.error(`❌ Dossier des données inutilisable (${DATA_DIR}) : ${e.message}`);
++  process.exit(1);
++}
++try { fs.chmodSync(DATA_DIR, 0o700); } catch { /* système de fichiers sans droits Unix */ }
++/** Vrai si DATA_DIR est sur un autre disque que le code : c'est le cas d'un disque persistant monté par l'hébergeur */
++function dataOnOwnDisk() { try { return fs.statSync(DATA_DIR).dev !== fs.statSync(__dirname).dev; } catch { return false; } }
+ 
+ /* ------------------------------------------------------------------ utils */
+ 
+@@ -91,8 +106,15 @@
+ 
+ /* ------------------------------------------------- dates (fuseau boutique) */
+ 
+-const TZ = process.env.TZ || 'Europe/Paris';
+-const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
++let TZ = process.env.TZ || 'Europe/Paris';
++const mkDayFmt = (tz) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
++let dayFmt;
++try { dayFmt = mkDayFmt(TZ); } catch {
++  // Un fuseau mal écrit dans TZ faisait planter le serveur au démarrage
++  console.error(`⚠️  Fuseau horaire TZ="${TZ}" inconnu : Europe/Paris utilisé à la place`);
++  TZ = 'Europe/Paris';
++  dayFmt = mkDayFmt(TZ);
++}
+ /** Jour local AAAA-MM-JJ (fuseau de la boutique, pas UTC) */
+ function dayKey(d = new Date()) { return dayFmt.format(d); }
+ function addDays(key, n) { return new Date(Date.parse(key + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10); }
+@@ -260,8 +282,24 @@
+ 
+ function loadDb() {
+   if (fs.existsSync(DB_FILE)) {
+-    try { return migrate(JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); }
+-    catch (e) { console.error('❌ data/db.json illisible :', e.message); process.exit(1); }
++    try {
++      const d = migrate(JSON.parse(fs.readFileSync(DB_FILE, 'utf8')));
++      try { seedImages(d); } catch { /* images de démonstration recréées si elles ont disparu (redéploiement) */ }
++      backupDb();
++      return d;
++    } catch (e) {
++      // Base abîmée : avant, le serveur refusait de démarrer (redémarrage en boucle chez l'hébergeur).
++      // Le fichier est mis de côté, intact, et la boutique repart de la dernière copie saine.
++      const aside = path.join(DATA_DIR, `db.illisible-${Date.now()}.json`);
++      console.error(`❌ db.json illisible (${e.message}) — fichier mis de côté : ${path.basename(aside)}`);
++      try { fs.renameSync(DB_FILE, aside); } catch { /* */ }
++      try {
++        const d = migrate(JSON.parse(fs.readFileSync(DB_FILE + '.bak', 'utf8')));
++        writeDb(d);
++        console.error('↩️  Reprise depuis la copie de sauvegarde db.json.bak');
++        return d;
++      } catch { /* pas de copie exploitable : nouvelle base ci-dessous */ }
++    }
+   }
+   const d = EMBEDDED_DB ? migrate(JSON.parse(JSON.stringify(EMBEDDED_DB))) : seed();
+   if (EMBEDDED_DB) seedImages(d);
+@@ -272,17 +310,22 @@
+ 
+ function writeDb(d = db) {
+   const tmp = DB_FILE + '.tmp';
+-  fs.writeFileSync(tmp, JSON.stringify(d, null, 2));
++  fs.writeFileSync(tmp, JSON.stringify(d, null, 2), { mode: 0o600 }); // numéros clients : pas lisible par les autres comptes
+   fs.renameSync(tmp, DB_FILE);
+ }
+ 
++/** Copie de sauvegarde de la base (au démarrage puis toutes les 6 h) : sert si db.json devient illisible */
++function backupDb() {
++  try { fs.copyFileSync(DB_FILE, DB_FILE + '.bak'); fs.chmodSync(DB_FILE + '.bak', 0o600); } catch { /* */ }
++}
++
+ let db = loadDb();
+ 
+ /* ------------------------------------------------------------ normalizers */
+ 
+ function normSettings(input, cur) {
+   const i = input || {};
+-  const t = i.theme || {};
++  const t = i.theme && typeof i.theme === 'object' ? i.theme : {};
+   const ct = cur.theme;
+   return {
+     shopName: 'shopName' in i ? str(i.shopName, 60) || 'Ma Boutique' : cur.shopName,
+@@ -324,6 +367,7 @@
+ function normProduct(p) {
+   const seen = new Set();
+   const options = (Array.isArray(p.options) ? p.options : [])
++    .map((o) => o || {})
+     .map((o) => ({ grams: Math.round(num(o.grams, 0, 1000000)), price: round2(num(o.price, 0, 1000000)) }))
+     .filter((o) => o.grams > 0 && !seen.has(o.grams) && seen.add(o.grams))
+     .sort((a, b) => a.grams - b.grams)
+@@ -455,7 +499,7 @@
+ 
+ async function handleUpdate(u) {
+   const m = u.message;
+-  if (!m || typeof m.text !== 'string') return;
++  if (!m || typeof m.text !== 'string' || !m.from || !m.chat) return;
+   const chatId = m.chat.id;
+   const cmd = m.text.trim().split(/[\s@]/)[0].toLowerCase();
+   const ok = CFG.webappUrl.startsWith('https://');
+@@ -481,7 +525,9 @@
+ 
+ async function notifyTelegram(text) {
+   if (!CFG.botToken || !CFG.adminChatId) return { ok: false, error: 'non configuré' };
+-  await tgApi('sendMessage', { chat_id: CFG.adminChatId, text: text.replace(/\*/g, '') });
++  // Telegram refuse les messages de plus de 4096 caractères : une très grosse commande n'était jamais notifiée
++  const clean = text.replace(/\*/g, '');
++  await tgApi('sendMessage', { chat_id: CFG.adminChatId, text: clean.length > 4000 ? clean.slice(0, 3990) + '\n…' : clean });
+   return { ok: true };
+ }
+ 
+@@ -534,7 +580,7 @@
+ /* ---------------------------------------------------------------- orders */
+ 
+ function orderMessage(o) {
+-  const d = new Date(o.createdAt).toLocaleString('fr-FR', { timeZone: process.env.TZ || 'Europe/Paris' });
++  const d = new Date(o.createdAt).toLocaleString('fr-FR', { timeZone: TZ });
+   const L = [
+     `🛒 *NOUVELLE COMMANDE #${o.id}*`,
+     `🏪 ${db.settings.shopName} — ${d}`,
+@@ -556,15 +602,20 @@
+ async function createOrder(body) {
+   const s = db.settings;
+   const lines = [];
++  let missing = 0;
+   for (const it of Array.isArray(body.items) ? body.items.slice(0, 50) : []) {
++    if (!it || typeof it !== 'object') continue;
+     const p = db.products.find((x) => x.id === it.productId && x.active);
+     const opt = p && p.options.find((o) => o.grams === Number(it.grams));
+-    if (!opt) continue;
++    if (!opt) { missing++; continue; }
+     const qty = Math.min(99, Math.max(1, parseInt(it.qty, 10) || 1));
+     lines.push({ productId: p.id, name: p.name, grams: opt.grams, unitPrice: opt.price, qty, lineTotal: round2(opt.price * qty) });
+   }
++  // Produit retiré ou format supprimé depuis que le client a ouvert la boutique : avant, la commande partait
++  // sans cet article, sans prévenir. Le client est renvoyé à son panier, mis à jour (code 409).
++  if (missing) throw httpError(409, 'Un produit de votre panier n\'est plus disponible. Votre panier a été mis à jour : vérifiez-le avant de commander.');
+   if (!lines.length) throw httpError(400, 'Panier vide ou produits indisponibles');
+-  const c = body.customer || {};
++  const c = body.customer && typeof body.customer === 'object' ? body.customer : {};
+   const customer = { name: str(c.name, 80), phone: str(c.phone, 30), address: str(c.address, 300), note: str(c.note, 500) };
+   if (!customer.name || digits(customer.phone).length < 6) throw httpError(400, 'Nom et numéro de téléphone obligatoires');
+   const user = verifyInitData(body.initData);
+@@ -573,12 +624,23 @@
+   const subtotal = round2(lines.reduce((a, l) => a + l.lineTotal, 0));
+   if (s.minOrder > 0 && subtotal < s.minOrder) throw httpError(400, `Minimum de commande : ${eur(s.minOrder)}`);
+   const delivery = s.freeDeliveryFrom > 0 && subtotal >= s.freeDeliveryFrom ? 0 : s.deliveryFee;
++  // Le client envoie le total qu'il a vu à l'écran : si un prix ou les frais de livraison ont changé entre-temps,
++  // on lui montre le nouveau total au lieu d'enregistrer une commande à un montant qu'il n'a jamais vu
++  const shown = body.total === undefined ? NaN : Number(body.total);
++  if (Number.isFinite(shown) && Math.abs(shown - (subtotal + delivery)) > 0.009) {
++    throw httpError(409, 'Les prix ou les frais de livraison viennent de changer. Vérifiez le nouveau total avant de commander.');
++  }
+   // Canal choisi par le client (WhatsApp ou Signal) — repli sur le premier canal disponible
+   const avail = orderChannels();
+-  const channel = avail[body.channel] ? body.channel : avail.whatsapp ? 'whatsapp' : avail.signal ? 'signal' : '';
++  // (liste fermée : « constructor », « toString »… étaient acceptés comme canal et finissaient dans la commande)
++  const asked = typeof body.channel === 'string' && Object.hasOwn(avail, body.channel) && avail[body.channel] ? body.channel : '';
++  const channel = asked || (avail.whatsapp ? 'whatsapp' : avail.signal ? 'signal' : '');
+   customer.phoneIntl = normPhone(customer.phone, s.countryCode);
++  // Référence unique : sur 5 000 commandes, deux références de 6 caractères tirées au hasard pouvaient être identiques
++  let id;
++  do { id = uid(3).toUpperCase(); } while (db.orders.some((o) => o.id === id));
+   const order = {
+-    id: uid(3).toUpperCase(),
++    id,
+     createdAt: new Date().toISOString(),
+     status: 'nouvelle',
+     channel,
+@@ -603,6 +665,7 @@
+     notifyTelegram(text).catch((e) => ({ ok: false, error: e.message })),
+   ]);
+   if (!wa.ok && wa.error) console.error(`WhatsApp (commande ${order.id}) :`, wa.error);
++  if (!tg.ok && tg.error && tg.error !== 'non configuré') console.error(`Telegram (commande ${order.id}) :`, tg.error);
+   order.delivered = { whatsapp: !!wa.ok, telegram: !!tg.ok };
+   writeDb();
+ 
+@@ -722,7 +785,7 @@
+     return { name: `numeros-clients-${stamp}.txt`, type: 'text/plain; charset=utf-8', body: rows.map((c) => c.phone).join('\r\n') + '\r\n' };
+   }
+   if (fmt === 'vcf') {
+-    const v = (s) => String(s || '').replace(/[\;,]/g, (m) => '\\' + m).replace(/\r?\n/g, ' ');
++    const v = (s) => String(s || '').replace(/[\\;,]/g, (m) => '\\' + m).replace(/[\r\n]+/g, ' ');
+     const body = rows.map((c) => ['BEGIN:VCARD', 'VERSION:3.0', `FN:${v(c.name || c.phone)}`, `TEL;TYPE=CELL:${c.phone}`,
+       `NOTE:${v(`Client ${db.settings.shopName} depuis le ${dt(c.firstSeen)} · ${c.orders} commande(s)`)}`, 'END:VCARD'].join('\r\n')).join('\r\n');
+     return { name: `contacts-clients-${stamp}.vcf`, type: 'text/vcard; charset=utf-8', body: body + '\r\n' };
+@@ -730,8 +793,12 @@
+   // CSV « Excel France » : séparateur ; + BOM UTF-8 pour les accents
+   const cell = (x) => { const t = String(x ?? ''); return /[";\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+   const head = ['Date de collecte', 'Téléphone', 'Nom', 'Nb commandes', 'Total (€)', 'Dernière commande', 'Canal', 'Telegram', 'Accepte les offres', 'Saisie d\'origine'];
+-  const lines = rows.map((c) => [dt(c.firstSeen), c.phone, c.name, c.orders, String(c.total.toFixed(2)).replace('.', ','), dt(c.lastSeen),
+-    CHANNEL_NAMES[c.channel] || '', c.telegram, c.optIn ? 'oui' : 'non', c.raw || ''].map(cell).join(';'));
++  // Un client peut écrire une formule Excel à la place de son nom (=HYPERLINK…, =cmd|…) : elle s'exécuterait à l'ouverture
++  // du fichier. Une apostrophe devant la neutralise. Les numéros (+33 6…) ne contiennent que des chiffres : laissés tels quels.
++  const safe = (x) => { const t = String(x ?? ''); return /^[=+\-@\t\r]/.test(t) && /[^\d\s().+\-]/.test(t) ? "'" + t : t; };
++  const chan = (k) => (Object.hasOwn(CHANNEL_NAMES, k) ? CHANNEL_NAMES[k] : '');
++  const lines = rows.map((c) => [dt(c.firstSeen), c.phone, safe(c.name), c.orders, String(Number(c.total || 0).toFixed(2)).replace('.', ','), dt(c.lastSeen),
++    chan(c.channel), c.telegram, c.optIn ? 'oui' : 'non', safe(c.raw || '')].map(cell).join(';'));
+   return { name: `clients-${stamp}.csv`, type: 'text/csv; charset=utf-8', body: '﻿' + [head.join(';'), ...lines].join('\r\n') + '\r\n' };
+ }
+ 
+@@ -775,8 +842,14 @@
+     });
+     return res.end(req.method === 'HEAD' ? undefined : body);
+   }
+-  const file = path.normalize(path.join(PUBLIC_DIR, rel));
++  let file = path.normalize(path.join(PUBLIC_DIR, rel));
+   if (!file.startsWith(PUBLIC_DIR + path.sep)) return send(res, 403, 'Interdit');
++  // Fichiers importés : dans le dossier des données (disque persistant). Ceux d'avant la v1.8 restent lus dans public/uploads.
++  if (rel.startsWith('/uploads/')) {
++    const up = path.normalize(path.join(UPLOAD_DIR, rel.slice('/uploads/'.length)));
++    if (!up.startsWith(UPLOAD_DIR + path.sep)) return send(res, 403, 'Interdit'); // jamais db.json ni rien hors du dossier
++    if (fs.existsSync(up)) file = up;
++  }
+   fs.stat(file, (err, st) => {
+     if (err || !st.isFile()) return send(res, 404, 'Introuvable');
+     const ext = path.extname(file).toLowerCase();
+@@ -798,11 +871,13 @@
+       end = Math.min(end, st.size - 1);
+       res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
+       if (req.method === 'HEAD') return res.end();
+-      return fs.createReadStream(file, { start, end }).pipe(res);
++      return pipeline(fs.createReadStream(file, { start, end }), res, () => {});
+     }
+     res.writeHead(200, { ...headers, 'Content-Length': st.size });
+     if (req.method === 'HEAD') return res.end();
+-    fs.createReadStream(file).pipe(res);
++    // pipeline : une erreur de lecture (fichier effacé entre-temps) ne fait plus tomber le serveur,
++    // et le fichier est refermé si le visiteur coupe la connexion en cours de vidéo
++    pipeline(fs.createReadStream(file), res, () => {});
+   });
+ }
+ 
+@@ -814,17 +889,25 @@
+   return new Promise((resolve, reject) => {
+     let size = 0;
+     const chunks = [];
++    // Corps envoyé au compte-gouttes pour occuper le serveur : coupé après 30 s (5 min pour une image de plusieurs Mo)
++    const timer = setTimeout(() => { reject(httpError(408, 'Envoi trop lent')); req.destroy(); }, limit > 1024 * 1024 ? 5 * 60 * 1000 : 30 * 1000);
+     req.on('data', (c) => {
+       size += c.length;
+-      if (size > limit) { reject(httpError(413, 'Fichier ou requête trop volumineux')); req.destroy(); }
++      if (size > limit) { clearTimeout(timer); reject(httpError(413, 'Fichier ou requête trop volumineux')); req.destroy(); }
+       else chunks.push(c);
+     });
+     req.on('end', () => {
++      clearTimeout(timer);
+       if (!chunks.length) return resolve({});
+-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+-      catch { reject(httpError(400, 'JSON invalide')); }
++      let v;
++      try { v = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return reject(httpError(400, 'JSON invalide')); }
++      // Seul un objet { … } est attendu : « null », un nombre ou une liste provoquaient une erreur 500
++      if (!v || typeof v !== 'object' || Array.isArray(v)) return reject(httpError(400, 'JSON invalide'));
++      resolve(v);
+     });
+-    req.on('error', reject);
++    req.on('error', (e) => { clearTimeout(timer); reject(e.status ? e : httpError(400, 'Requête interrompue')); });
++    // Connexion coupée avant la fin : sans cela la requête restait en attente pour toujours
++    req.on('close', () => { clearTimeout(timer); if (!req.complete) reject(httpError(400, 'Requête interrompue')); });
+   });
+ }
+ 
+@@ -844,6 +927,7 @@
+   envAdminIps: (process.env.ADMIN_ALLOWED_IPS || '').split(/[\s,;]+/).filter(Boolean),
+   allowlistOff: /^(off|false|0)$/i.test(process.env.ADMIN_IP_ALLOWLIST || ''), // secours : désactive le filtrage IP
+   globalPerMin: Math.max(60, parseInt(process.env.RATE_LIMIT_PER_MIN || '', 10) || 600),
++  ordersPerHour: Math.max(10, parseInt(process.env.ORDERS_PER_HOUR || '', 10) || 200), // toutes IP confondues
+ };
+ const MIN = 60 * 1000;
+ const HOUR = 60 * MIN;
+@@ -873,8 +957,34 @@
+   // Render passe par Cloudflare, qui ÉCRASE cf-connecting-ip / true-client-ip avec la vraie IP de connexion
+   else if (SEC.onRender) ip = normIp(req.headers['cf-connecting-ip']) || normIp(req.headers['true-client-ip']) || xffPick(req, SEC.proxyHops || 1);
+   else if (SEC.proxyHops) ip = xffPick(req, SEC.proxyHops);
++  else if (!proxySuspected && req.headers['x-forwarded-for'] && isPrivateIp(normIp(req.socket.remoteAddress))) {
++    // Un proxy (nginx, Railway, Fly…) est devant le serveur mais n'a pas été déclaré : tous les visiteurs ont alors la même IP
++    proxySuspected = true;
++    console.error('⚠️  Un proxy semble placé devant le serveur : ajoutez TRUSTED_PROXY_HOPS=1, sinon tous les visiteurs partagent la même IP (limites et bannissements communs)');
++  }
+   req._ip = ip || normIp(req.socket.remoteAddress) || '0.0.0.0';
+   return req._ip;
++}
++let proxySuspected = false;
++const isLoopback = (ip) => ip === '127.0.0.1' || ip === '::1';
++const isPrivateIp = (ip) => isLoopback(ip) || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/.test(ip);
++/** Requête venant de la machine elle-même, sans proxy : seul cas où le mot de passe de départ « admin123 » est accepté */
++const isLocalRequest = (req) => !SEC.onRender && isLoopback(normIp(req.socket.remoteAddress))
++  && !['x-forwarded-for', 'x-real-ip', 'cf-connecting-ip', 'true-client-ip', 'forwarded'].some((h) => req.headers[h]);
++/**
++ * Clé utilisée pour les limites et les bannissements : l'adresse en IPv4, le bloc /64 en IPv6.
++ * Un abonné IPv6 dispose de milliards d'adresses : compter par adresse lui permettait de contourner toutes les limites.
++ */
++function ipKey(ip) {
++  if (!net.isIPv6(ip)) return ip;
++  const [a, b] = ip.split('%')[0].split('::');
++  const h = a ? a.split(':') : [];
++  if (b !== undefined) {
++    const t = b ? b.split(':') : [];
++    const tLen = t.length + (t.length && t[t.length - 1].includes('.') ? 1 : 0); // fin en a.b.c.d = 2 groupes
++    while (h.length + tLen < 8) h.push('0');
++  }
++  return h.slice(0, 4).map((x) => (parseInt(x, 16) || 0).toString(16)).join(':') + '::/64';
+ }
+ function ipSource() {
+   if (SEC.ipHeader) return SEC.ipHeader === 'none' ? 'connexion directe (CLIENT_IP_HEADER=none)' : `en-tête ${SEC.ipHeader} (CLIENT_IP_HEADER)`;
+@@ -957,21 +1067,25 @@
+ const strikes = new Map(); // ip -> { n, exp }
+ function ban(ip, reason, baseMs) {
+   if (!ip || ipInAllowList(ip)) return; // une IP admin autorisée n'est jamais bannie
++  // Jamais la machine elle-même, ni le proxy non déclaré placé devant : ce serait fermer la boutique à tout le monde
++  if (isLoopback(ip) || (proxySuspected && isPrivateIp(ip))) { secLog('limite', ip, `bannissement évité (adresse locale) : ${reason}`); return; }
+   const now = Date.now();
+-  const s = strikes.get(ip);
++  const key = ipKey(ip);
++  const s = strikes.get(key);
+   const n = s && s.exp > now ? s.n + 1 : 1;
+-  strikes.set(ip, { n, exp: now + 7 * 24 * HOUR });
++  strikes.set(key, { n, exp: now + 7 * 24 * HOUR });
+   const dur = Math.min(baseMs * 4 ** (n - 1), 7 * 24 * HOUR);
+-  bans.set(ip, { until: now + dur, reason, at: now, n });
++  bans.set(key, { until: now + dur, reason, at: now, n });
+   secStats.bans++;
+   if (bans.size > 50000) trimMap(bans, (v) => v.until <= now);
+   if (strikes.size > 50000) trimMap(strikes, (v) => v.exp <= now);
+   secLog('ban', ip, `${reason} — banni ${dur >= HOUR ? Math.round(dur / HOUR) + ' h' : Math.round(dur / MIN) + ' min'}${n > 1 ? ` (récidive n°${n})` : ''}`);
+ }
+ function isBanned(ip) {
+-  const b = bans.get(ip);
++  const key = ipKey(ip);
++  const b = bans.get(key);
+   if (!b) return false;
+-  if (b.until <= Date.now()) { bans.delete(ip); return false; }
++  if (b.until <= Date.now()) { bans.delete(key); return false; }
+   return true;
+ }
+ 
+@@ -998,6 +1112,7 @@
+   if (!trusted && isBanned(ip)) return deny(req, res, 403, 'Accès refusé'), true;
+   if (trusted) return false;
+ 
++  const rk = ipKey(ip);
+   const ua = String(req.headers['user-agent'] || '');
+   let p = rawPath;
+   try { p = decodeURIComponent(rawPath); } catch { /* garde la version brute */ }
+@@ -1007,7 +1122,7 @@
+     ban(ip, `outil de scan détecté (${ua.slice(0, 40)})`, 24 * HOUR);
+     return deny(req, res, 403, 'Accès refusé'), true;
+   }
+-  if (!ua) { hit('noua:' + ip, 0, 10 * MIN); if (count('noua:' + ip) > 20) ban(ip, 'requêtes sans navigateur', HOUR); return deny(req, res, 403, 'Accès refusé'), true; }
++  if (!ua) { hit('noua:' + rk, 0, 10 * MIN); if (count('noua:' + rk) > 20) ban(ip, 'requêtes sans navigateur', HOUR); return deny(req, res, 403, 'Accès refusé'), true; }
+   if (req.url.length > 2048) { ban(ip, 'URL anormalement longue', HOUR); return deny(req, res, 414, 'URL trop longue'), true; }
+   if (ATTACK_PATTERN.test(req.url) || ATTACK_PATTERN.test(p)) {
+     secStats.traps++;
+@@ -1020,13 +1135,13 @@
+     return deny(req, res, 404, 'Introuvable'), true;
+   }
+   if (!ALLOWED_METHODS.has(req.method)) {
+-    if (hit('meth:' + ip, 5, 10 * MIN)) ban(ip, `méthodes HTTP inhabituelles (${req.method})`, HOUR);
++    if (hit('meth:' + rk, 5, 10 * MIN)) ban(ip, `méthodes HTTP inhabituelles (${String(req.method).slice(0, 20)})`, HOUR);
+     return deny(req, res, 405, 'Méthode non autorisée'), true;
+   }
+   // Limite globale par IP (pages + images + API)
+-  if (hit('g:' + ip, SEC.globalPerMin, MIN)) {
++  if (hit('g:' + rk, SEC.globalPerMin, MIN)) {
+     secStats.rateLimited++;
+-    if (count('g:' + ip) > SEC.globalPerMin * 3) ban(ip, 'inondation de requêtes', 15 * MIN);
++    if (count('g:' + rk) > SEC.globalPerMin * 3) ban(ip, 'inondation de requêtes', 15 * MIN);
+     else secLog('limite', ip, 'trop de requêtes / minute');
+     res.setHeader('Retry-After', '60');
+     return deny(req, res, 429, 'Trop de requêtes, réessayez dans une minute'), true;
+@@ -1037,11 +1152,12 @@
+ /** Après chaque réponse : détecte le « brute-force » de chemins (rafales de 404) et les refus répétés */
+ function afterResponse(ip, rawPath, status) {
+   if (ipInAllowList(ip) || isBanned(ip)) return;
++  const rk = ipKey(ip);
+   if (status === 404 && !BENIGN_404.test(rawPath)) {
+     // feroxbuster & co : des dizaines de 404 par seconde
+-    if (hit('404m:' + ip, 15, MIN) || hit('404h:' + ip, 40, 10 * MIN)) ban(ip, 'exploration de chemins (rafale de 404)', HOUR);
++    if (hit('404m:' + rk, 15, MIN) || hit('404h:' + rk, 40, 10 * MIN)) ban(ip, 'exploration de chemins (rafale de 404)', HOUR);
+   } else if (status === 401 || status === 403) {
+-    if (hit('deny:' + ip, 30, 10 * MIN)) ban(ip, 'accès refusés répétés', HOUR);
++    if (hit('deny:' + rk, 30, 10 * MIN)) ban(ip, 'accès refusés répétés', HOUR);
+   }
+ }
+ 
+@@ -1097,14 +1213,20 @@
+ /* ---- 4. Sessions admin : 24 h max, expirent après 4 h d'inactivité, 20 max */
+ const SESSION_TTL = 24 * HOUR;
+ const SESSION_IDLE = 4 * HOUR;
+-const sessions = new Map(); // token -> { exp, seen, ip, tg }
++const sessions = new Map(); // token -> { exp, seen, ip, tg, ua }
+ const bearer = (req) => String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
++const uaPrint = (req) => crypto.createHash('sha256').update(String(req.headers['user-agent'] || '')).digest('hex').slice(0, 16);
+ function getSession(req) {
+   const token = bearer(req);
+   const s = token && sessions.get(token);
+   if (!s) return null;
+   const now = Date.now();
+   if (s.exp < now || s.seen + SESSION_IDLE < now) { sessions.delete(token); return null; }
++  // Session liée au navigateur qui l'a ouverte : un jeton copié ailleurs ne suffit pas
++  if (s.ua !== uaPrint(req)) {
++    if (!s.warned) { s.warned = true; secLog('login-echec', clientIp(req), 'jeton de session présenté par un autre navigateur'); }
++    return null;
++  }
+   s.seen = now;
+   s.ip = clientIp(req);
+   return s;
+@@ -1116,12 +1238,21 @@
+ function loginFailed(ip, why) {
+   secStats.loginFails++;
+   secLog('login-echec', ip, why);
+-  if (hit('lf:' + ip, 4, 15 * MIN)) ban(ip, 'trop d\'échecs de connexion admin', HOUR);
++  if (hit('lf:' + ipKey(ip), 4, 15 * MIN)) {
++    ban(ip, 'trop d\'échecs de connexion admin', HOUR);
++    alertAdmin(`⚠️ 5 échecs de connexion au panel admin depuis ${ip}. Cette adresse est bloquée 1 h.`);
++  }
+   if (hit('lf:global', 30, 15 * MIN) && loginLockUntil < Date.now()) {
+     loginLockUntil = Date.now() + 15 * MIN;
+     secLog('verrouillage', '*', 'connexion par mot de passe suspendue 15 min (attaque distribuée)');
++    alertAdmin('🔒 Plus de 30 échecs de connexion au panel admin en 15 min : connexion par mot de passe suspendue 15 min (sauf depuis vos IP autorisées).');
+   }
+ }
++/** Alerte de sécurité envoyée à l'administrateur sur Telegram (si BOT_TOKEN et TELEGRAM_ADMIN_CHAT_ID sont définis) — 20 par heure au plus */
++function alertAdmin(text) {
++  if (hit('alert:*', 20, HOUR)) return;
++  notifyTelegram(text).catch(() => {});
++}
+ 
+ // Mot de passe stocké haché (scrypt) : jamais en clair dans data/db.json
+ const scryptAsync = (pw, salt) => new Promise((ok, ko) => crypto.scrypt(String(pw), salt, 32, (e, k) => (e ? ko(e) : ok(k))));
+@@ -1130,19 +1261,32 @@
+   return `scrypt$${salt}$${(await scryptAsync(pw, salt)).toString('hex')}`;
+ }
+ const defaultPasswordInUse = () => !(db.auth && db.auth.passwordHash) && CFG.adminPassword === 'admin123';
+-async function checkPassword(pw) {
++/*
++ * Quel mot de passe fait foi ?
++ *  1. celui choisi depuis le panel (Général → Mes identifiants) ;
++ *  2. sinon ADMIN_PASSWORD de l'hébergeur — il remplace le mot de passe intégré à ce fichier, dont l'empreinte
++ *     est visible par quiconque lit le dépôt GitHub (avant, cette variable était ignorée) ;
++ *  3. sinon le mot de passe intégré.
++ */
++const embeddedHash = (EMBEDDED_DB && EMBEDDED_DB.auth && EMBEDDED_DB.auth.passwordHash) || '';
++const authCustom = () => !!(db.auth && db.auth.passwordHash && (db.auth.custom === true || db.auth.passwordHash !== embeddedHash));
++const envPassword = () => (CFG.adminPassword !== 'admin123' ? CFG.adminPassword : '');
++async function checkPassword(pw, req) {
++  pw = String(pw ?? '');
++  if (!pw || pw.length > 256) return false;
++  if (!authCustom() && envPassword()) return safeEqual(pw, envPassword());
+   const stored = (db.auth && db.auth.passwordHash) || '';
+   if (!stored) {
+-    // Mot de passe par défaut « admin123 » refusé en ligne : il faut définir ADMIN_PASSWORD
+-    if (defaultPasswordInUse() && (SEC.onRender || process.env.NODE_ENV === 'production')) return false;
+-    return safeEqual(pw || '', CFG.adminPassword);
++    // Mot de passe de départ « admin123 » : accepté uniquement depuis la machine elle-même, jamais en ligne
++    if (!req || !isLocalRequest(req)) return false;
++    return safeEqual(pw, CFG.adminPassword);
+   }
+   const [, salt, hash] = stored.split('$');
+   if (!salt || !hash) return false;
+-  const calc = (await scryptAsync(String(pw || ''), salt)).toString('hex');
++  const calc = (await scryptAsync(pw, salt)).toString('hex');
+   return calc.length === hash.length && crypto.timingSafeEqual(Buffer.from(calc), Buffer.from(hash));
+ }
+-const adminPhone = () => ((db.auth && db.auth.phone) || CFG.adminPhone || '');
++const adminPhone = () => (authCustom() ? (db.auth.phone || '') : (CFG.adminPhone || (db.auth && db.auth.phone) || ''));
+ 
+ function safeEqual(a, b) {
+   const ha = crypto.createHash('sha256').update(String(a)).digest();
+@@ -1161,8 +1305,10 @@
+   const now = Date.now();
+   for (const [k, s] of sessions) if (s.exp < now || s.seen + SESSION_IDLE < now) sessions.delete(k);
+   while (sessions.size >= 20) sessions.delete(sessions.keys().next().value); // la plus ancienne saute
+-  sessions.set(token, { exp: now + SESSION_TTL, seen: now, ip: clientIp(req), tg });
++  sessions.set(token, { exp: now + SESSION_TTL, seen: now, ip: clientIp(req), tg, ua: uaPrint(req) });
+   secLog('login-ok', clientIp(req), tg ? 'connexion via Telegram' : 'connexion par mot de passe');
++  // Vous êtes prévenu(e) de chaque connexion par mot de passe : si ce n'est pas vous, changez-le aussitôt
++  if (!tg) alertAdmin(`🔐 Connexion au panel admin par mot de passe.\nIP : ${clientIp(req)}\nSi ce n'est pas vous : changez le mot de passe (Général) et déconnectez les autres sessions (Sécurité).`);
+   return token;
+ }
+ 
+@@ -1226,6 +1372,7 @@
+   const p = url.pathname;
+   const m = req.method;
+   const ip = clientIp(req);
++  const rk = ipKey(ip); // clé des limites de débit (bloc /64 en IPv6)
+ 
+   // Écritures uniquement depuis la boutique elle-même (pas depuis un autre site)
+   if (!sameOrigin(req)) { secLog('csrf', ip, `${m} ${p} depuis ${String(req.headers.origin).slice(0, 60)}`); throw httpError(403, 'Origine non autorisée'); }
+@@ -1242,8 +1389,8 @@
+       secLog('admin-bloque', ip, `${m} ${p.replace(/[a-f0-9]{40}$/, '…')}`);
+       throw httpError(404, 'Route inconnue'); // même réponse qu'une route inexistante : l'admin reste invisible
+     }
+-    if (rateLimited('adm:' + ip, 300, 5 * MIN)) { secStats.rateLimited++; secLog('limite', ip, 'trop de requêtes admin'); throw httpError(429, 'Trop de requêtes, patientez quelques minutes'); }
+-  } else if (rateLimited('api:' + ip, 120, MIN)) {
++    if (rateLimited('adm:' + rk, 300, 5 * MIN)) { secStats.rateLimited++; secLog('limite', ip, 'trop de requêtes admin'); throw httpError(429, 'Trop de requêtes, patientez quelques minutes'); }
++  } else if (rateLimited('api:' + rk, 120, MIN)) {
+     secStats.rateLimited++;
+     throw httpError(429, 'Trop de requêtes, réessayez dans une minute');
+   }
+@@ -1255,7 +1402,7 @@
+   if (m === 'GET' && p === '/api/feed') return send(res, 200, publicFeed());
+ 
+   if (m === 'POST' && p === '/api/visit') {
+-    if (!rateLimited('visit:' + ip, 40, 10 * 60 * 1000)) recordVisit(req, await readBody(req, 8 * 1024));
++    if (!rateLimited('visit:' + rk, 40, 10 * 60 * 1000)) recordVisit(req, await readBody(req, 8 * 1024));
+     return send(res, 200, { ok: true });
+   }
+ 
+@@ -1277,13 +1424,16 @@
+   }
+ 
+   if (m === 'POST' && p === '/api/order') {
+-    if (rateLimited('order:' + ip, 8, 10 * 60 * 1000)) throw httpError(429, 'Trop de commandes, réessayez dans quelques minutes');
++    if (rateLimited('order:' + rk, 8, 10 * 60 * 1000)) throw httpError(429, 'Trop de commandes, réessayez dans quelques minutes');
++    // Plafond toutes IP confondues : une attaque répartie sur des centaines d'adresses ne peut plus
++    // noyer la boutique (et votre WhatsApp / Telegram) sous les fausses commandes
++    if (rateLimited('order:*', SEC.ordersPerHour, HOUR)) { secLog('limite', ip, 'plafond horaire de commandes atteint'); throw httpError(429, 'Trop de commandes en ce moment, réessayez dans quelques minutes'); }
+     return send(res, 200, await createOrder(await readBody(req)));
+   }
+ 
+   if (m === 'POST' && p === '/api/reviews') {
+     if (!db.settings.reviewsEnabled) throw httpError(403, 'Avis désactivés');
+-    if (rateLimited('review:' + ip, 3, 60 * 60 * 1000)) throw httpError(429, 'Trop d\'avis envoyés, réessayez plus tard');
++    if (rateLimited('review:' + rk, 3, 60 * 60 * 1000)) throw httpError(429, 'Trop d\'avis envoyés, réessayez plus tard');
+     const b = await readBody(req);
+     if (!str(b.text) || !str(b.name)) throw httpError(400, 'Nom et avis obligatoires');
+     // Anti-spam : au-delà de 200 avis en attente de validation, les nouveaux sont refusés
+@@ -1299,26 +1449,32 @@
+     return send(res, 200, { isAdmin: isTgAdmin(user) });
+   }
+   if (m === 'POST' && p === '/api/admin/tg-login') {
+-    if (rateLimited('login:' + ip, 20, 15 * MIN)) throw httpError(429, 'Trop de tentatives, réessayez dans 15 minutes');
++    if (rateLimited('login:' + rk, 20, 15 * MIN)) throw httpError(429, 'Trop de tentatives, réessayez dans 15 minutes');
+     // Signature Telegram de moins d'1 h exigée pour ouvrir une session admin
+-    const user = verifyInitData((await readBody(req)).initData, 3600);
++    const init = (await readBody(req)).initData;
++    const user = verifyInitData(init, 3600);
++    // Mini-app restée ouverte plus d'une heure : ce n'est pas une attaque. Avant, cela comptait comme un échec
++    // de connexion et l'administrateur pouvait se faire bannir lui-même au bout de 5 essais.
++    if (!user && isTgAdmin(verifyInitData(init, Infinity))) throw httpError(403, 'Session Telegram expirée : fermez la mini-app puis rouvrez-la depuis le bot');
+     if (!isTgAdmin(user)) { loginFailed(ip, 'connexion Telegram refusée' + (user ? ` (ID ${user.id})` : ' (signature invalide)')); throw httpError(403, 'Ce compte Telegram n\'a pas l\'accès admin'); }
+     return send(res, 200, { token: newSession(req, true), name: user.first_name || '' });
+   }
+ 
+   if (m === 'POST' && p === '/api/admin/login') {
+-    if (rateLimited('login:' + ip, 10, 15 * MIN)) throw httpError(429, 'Trop de tentatives, réessayez dans 15 minutes');
+-    if (loginLockUntil > Date.now()) throw httpError(429, 'Connexion temporairement suspendue (trop d\'échecs). Réessayez dans 15 minutes ou connectez-vous via Telegram.');
++    if (rateLimited('login:' + rk, 10, 15 * MIN)) throw httpError(429, 'Trop de tentatives, réessayez dans 15 minutes');
++    // Suspension générale après 30 échecs — sauf pour vos IP autorisées : sinon quelques robots suffisaient
++    // à vous empêcher, vous, de vous connecter indéfiniment
++    if (loginLockUntil > Date.now() && !ipInAllowList(ip)) throw httpError(429, 'Connexion temporairement suspendue (trop d\'échecs). Réessayez dans 15 minutes ou connectez-vous via Telegram.');
+     const b = await readBody(req);
+     const expected = adminPhone();
+     const phoneOk = !expected || samePhone(b.phone, expected);
+-    const passOk = await checkPassword(b.password);
++    const passOk = await checkPassword(b.password, req);
+     if (!phoneOk || !passOk) {
+       loginFailed(ip, 'numéro ou mot de passe incorrect');
+       await new Promise((r) => setTimeout(r, 600 + Math.random() * 400)); // ralentit le brute-force
+-      throw httpError(401, defaultPasswordInUse() && SEC.onRender ? 'Mot de passe par défaut interdit en ligne : définissez ADMIN_PASSWORD sur Render' : 'Numéro ou mot de passe incorrect');
++      throw httpError(401, defaultPasswordInUse() && !envPassword() && !isLocalRequest(req) ? 'Mot de passe par défaut interdit en ligne : définissez ADMIN_PASSWORD chez votre hébergeur' : 'Numéro ou mot de passe incorrect');
+     }
+-    buckets.delete('lf:' + ip);
++    buckets.delete('lf:' + rk);
+     return send(res, 200, { token: newSession(req, false) });
+   }
+ 
+@@ -1363,15 +1519,20 @@
+   }
+   if (m === 'POST' && p === '/api/admin/security/unban') {
+     const b = await readBody(req);
+-    const target = normIp(b.ip);
++    // Accepte une adresse ou un bloc IPv6 tel qu'affiché dans la liste (2a01:cb00:1:2::/64)
++    const tip = normIp(String(b.ip || '').trim().replace(/\/64$/, ''));
++    const target = tip && ipKey(tip);
+     if (b.all) { bans.clear(); strikes.clear(); secLog('config', ip, 'tous les bannissements levés'); }
+     else if (target) { bans.delete(target); strikes.delete(target); for (const k of buckets.keys()) if (k.endsWith(':' + target)) buckets.delete(k); secLog('config', ip, `débannissement de ${target}`); }
++    else throw httpError(400, 'Adresse IP invalide');
+     return send(res, 200, securityState(req));
+   }
+   if (m === 'POST' && p === '/api/admin/security/ban') {
+-    const target = normIp((await readBody(req)).ip);
++    const target = normIp(String((await readBody(req)).ip || '').trim().replace(/\/64$/, ''));
+     if (!target) throw httpError(400, 'Adresse IP invalide');
+     if (ipInAllowList(target)) throw httpError(400, 'Cette IP est dans la liste autorisée : retirez-la d\'abord');
++    if (isLoopback(target)) throw httpError(400, 'Cette adresse est celle du serveur lui-même');
++    if (ipKey(target) === rk) throw httpError(400, 'C\'est votre propre adresse : vous vous banniriez vous-même');
+     ban(target, 'banni manuellement par l\'admin', 7 * 24 * HOUR);
+     return send(res, 200, securityState(req));
+   }
+@@ -1387,7 +1548,9 @@
+     return send(res, 200, {
+       ...rest,
+       newOrders: orders.filter((o) => o.status === 'nouvelle').length,
+-      credentials: { phone: adminPhone(), custom: !!auth.passwordHash },
++      credentials: { phone: adminPhone(), custom: authCustom() },
++      // Render sans disque persistant : tout ce qui est enregistré ici disparaît au prochain redémarrage
++      ephemeral: SEC.onRender && !dataOnOwnDisk(),
+     });
+   }
+   if (m === 'PUT' && p === '/api/admin/settings') {
+@@ -1420,7 +1583,7 @@
+   // L'admin change lui-même son numéro et son mot de passe
+   if (m === 'PUT' && p === '/api/admin/credentials') {
+     const b = await readBody(req);
+-    if (!(await checkPassword(b.currentPassword))) { loginFailed(ip, 'mauvais mot de passe actuel (changement d\'identifiants)'); throw httpError(403, 'Mot de passe actuel incorrect'); }
++    if (!(await checkPassword(b.currentPassword, req))) { loginFailed(ip, 'mauvais mot de passe actuel (changement d\'identifiants)'); throw httpError(403, 'Mot de passe actuel incorrect'); }
+     const phone = str(b.phone, 30);
+     if (phone && digits(phone).length < 6) throw httpError(400, 'Numéro de téléphone invalide');
+     const np = String(b.newPassword || '');
+@@ -1430,13 +1593,15 @@
+       if (/^(.)\1+$/.test(np) || /^(0123456789|1234567890|azertyuiop|qwertyuiop|motdepasse|password)/i.test(np)) throw httpError(400, 'Mot de passe trop simple');
+       if (np !== String(b.confirmPassword || '')) throw httpError(400, 'Les deux mots de passe ne sont pas identiques');
+     }
+-    db.auth = { phone: digits(phone) ? phone : '', passwordHash: np ? await hashPassword(np) : db.auth.passwordHash };
++    // Mot de passe conservé : celui qui vient d'être vérifié (panel, ADMIN_PASSWORD ou intégré) reste le bon
++    const keep = !authCustom() && envPassword() ? await hashPassword(envPassword()) : db.auth.passwordHash;
++    db.auth = { phone: digits(phone) ? phone : '', passwordHash: np ? await hashPassword(np) : keep, custom: true };
+     secLog('config', ip, 'identifiants admin modifiés');
+     writeDb();
+     // Toutes les autres sessions ouvertes sont déconnectées
+-    const me = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
++    const me = bearer(req);
+     for (const t of [...sessions.keys()]) if (t !== me) sessions.delete(t);
+-    return send(res, 200, { ok: true, credentials: { phone: adminPhone(), custom: !!db.auth.passwordHash } });
++    return send(res, 200, { ok: true, credentials: { phone: adminPhone(), custom: authCustom() } });
+   }
+ 
+   // Import d'un fichier (image ou vidéo) envoyé en binaire, sans base64
+@@ -1446,8 +1611,8 @@
+       'video/mp4': ['mp4', 80], 'video/webm': ['webm', 80], 'video/quicktime': ['mov', 80], 'video/x-m4v': ['m4v', 80],
+     };
+     const ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+-    const info = TYPES[ct];
+-    if (!info) throw httpError(400, `Format non accepté (${ct || 'inconnu'}) — images PNG/JPG/WEBP/GIF, vidéos MP4/WEBM/MOV`);
++    const info = Object.hasOwn(TYPES, ct) ? TYPES[ct] : null;
++    if (!info) throw httpError(400, `Format non accepté (${ct.slice(0, 40) || 'inconnu'}) — images PNG/JPG/WEBP/GIF, vidéos MP4/WEBM/MOV`);
+     const [ext, mb] = info;
+     const MAX = mb * 1024 * 1024;
+     if (Number(req.headers['content-length'] || 0) > MAX) throw httpError(413, `Fichier trop lourd (${mb} Mo maximum)`);
+@@ -1455,14 +1620,19 @@
+     const dest = path.join(UPLOAD_DIR, name);
+     await new Promise((resolve, reject) => {
+       let size = 0;
++      let failed = false;
+       const out = fs.createWriteStream(dest);
++      // En cas d'échec, le morceau de fichier déjà écrit est effacé (avant, un envoi interrompu le laissait sur le disque
++      // et la requête restait en attente pour toujours)
++      const fail = (err) => { if (failed) return; failed = true; out.destroy(); fs.unlink(dest, () => {}); reject(err); };
+       req.on('data', (c) => {
+         size += c.length;
+-        if (size > MAX) { req.destroy(); out.destroy(); fs.unlink(dest, () => {}); reject(httpError(413, `Fichier trop lourd (${mb} Mo maximum)`)); }
++        if (size > MAX) { fail(httpError(413, `Fichier trop lourd (${mb} Mo maximum)`)); req.destroy(); }
+       });
+-      req.on('error', reject);
+-      out.on('error', reject);
+-      out.on('finish', resolve);
++      req.on('error', () => fail(httpError(400, 'Envoi interrompu')));
++      req.on('close', () => { if (!req.complete) fail(httpError(400, 'Envoi interrompu')); });
++      out.on('error', fail);
++      out.on('finish', () => { if (!failed) resolve(); });
+       req.pipe(out);
+     });
+     let okType = false;
+@@ -1486,9 +1656,12 @@
+       optIn: rows.filter((c) => c.optIn).length,
+     });
+   }
+-  const cdel = p.match(/^\/api\/admin\/customers\/(\+?\d{4,20})$/);
++  // Le « + » du numéro arrive encodé (%2B) dans l'adresse : sans décodage, aucun client en +33… ne pouvait être supprimé
++  let pDec = p;
++  try { pDec = decodeURIComponent(p); } catch { /* garde la version brute */ }
++  const cdel = pDec.match(/^\/api\/admin\/customers\/(\+?\d{4,20})$/);
+   if (m === 'DELETE' && cdel) {
+-    if (!db.customers[cdel[1]]) throw httpError(404, 'Client introuvable');
++    if (!Object.hasOwn(db.customers, cdel[1])) throw httpError(404, 'Client introuvable');
+     delete db.customers[cdel[1]];
+     writeDb();
+     return send(res, 200, { ok: true });
+@@ -1497,6 +1670,7 @@
+     const b = await readBody(req);
+     const token = crypto.randomBytes(20).toString('hex');
+     for (const [k, v] of exportTokens) if (v.exp < Date.now()) exportTokens.delete(k);
++    while (exportTokens.size >= 50) exportTokens.delete(exportTokens.keys().next().value); // 50 liens valides au plus
+     exportTokens.set(token, { exp: Date.now() + 5 * 60 * 1000, q: { format: str(b.format, 5), from: str(b.from, 10), to: str(b.to, 10), optIn: bool(b.optIn) } });
+     const f = exportCustomers({ format: str(b.format, 5) });
+     return send(res, 200, { url: `/api/export/${token}`, fileName: f.name });
+@@ -1510,6 +1684,15 @@
+     if (m === 'PATCH') {
+       const b = await readBody(req);
+       if (!ORDER_STATUSES.includes(b.status)) throw httpError(400, 'Statut invalide');
++      // Une commande annulée (ou rétablie) après coup ne changeait pas le total dépensé du client
++      const o = db.orders[idx];
++      const was = o.status === 'annulée';
++      const now = b.status === 'annulée';
++      if (was !== now && o.customer) {
++        const key = o.customer.phoneIntl || normPhone(o.customer.phone, db.settings.countryCode);
++        const c = Object.hasOwn(db.customers, key) ? db.customers[key] : null;
++        if (c) c.total = round2(Math.max(0, (c.total || 0) + (now ? -1 : 1) * (o.total || 0)));
++      }
+       db.orders[idx].status = b.status;
+       writeDb();
+       return send(res, 200, { order: db.orders[idx] });
+@@ -1527,8 +1710,12 @@
+       requireTelegram: CFG.requireTelegram,
+       whatsapp: { provider: CFG.wa.provider, number: db.settings.whatsapp, callmebotKey: !!CFG.wa.callmebotKey, cloud: !!(CFG.wa.cloudToken && CFG.wa.cloudPhoneId) },
+       signal: { link: signalLink(), channels: orderChannels() },
+-      defaultPassword: !db.auth.passwordHash && CFG.adminPassword === 'admin123',
+-      customCredentials: !!db.auth.passwordHash,
++      storage: { onRender: SEC.onRender, ownDisk: dataOnOwnDisk(), customDir: !!process.env.DATA_DIR },
++      alerts: !!(CFG.botToken && CFG.adminChatId),
++      defaultPassword: defaultPasswordInUse(),
++      customCredentials: authCustom(),
++      // D'où vient le mot de passe en vigueur : panel, variable ADMIN_PASSWORD, ou celui intégré au fichier
++      passwordSource: authCustom() ? 'panel' : envPassword() ? 'env' : db.auth.passwordHash ? 'embedded' : 'default',
+       adminPhone: adminPhone(),
+     });
+   }
+@@ -1552,6 +1739,7 @@
+     myIp: ip,
+     myIpAllowed: ipInAllowList(ip),
+     ipSource: ipSource(),
++    proxySuspected, // un proxy non déclaré est devant le serveur : tous les visiteurs ont la même IP
+     // Diagnostic : permet de vérifier que l'IP détectée est bien la vôtre avant d'activer le filtrage
+     diag: {
+       socket: normIp(req.socket.remoteAddress),
+@@ -1573,7 +1761,7 @@
+     loginLocked: loginLockUntil > now ? new Date(loginLockUntil).toISOString() : '',
+     stats: secStats,
+     log: secEvents.slice(0, 150),
+-    limits: { perMinute: SEC.globalPerMin, apiPerMinute: 120, adminPer5Min: 300, loginFails: 5, sessionHours: SESSION_TTL / HOUR, idleHours: SESSION_IDLE / HOUR },
++    limits: { perMinute: SEC.globalPerMin, apiPerMinute: 120, adminPer5Min: 300, loginFails: 5, ordersPerHour: SEC.ordersPerHour, sessionHours: SESSION_TTL / HOUR, idleHours: SESSION_IDLE / HOUR },
+   };
+ }
+ 
+@@ -1584,9 +1772,18 @@
+   const rawPath = String(req.url || '/').split('?')[0];
+   try {
+     securityHeaders(req, res, rawPath);
++    // Sonde de santé de l'hébergeur (Render → healthCheckPath) : répond avant le pare-feu, sans rien révéler
++    if (rawPath === '/healthz' && (req.method === 'GET' || req.method === 'HEAD')) {
++      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
++      return res.end(req.method === 'HEAD' ? undefined : 'ok');
++    }
+     if (shield(req, res, ip, rawPath)) return;
+     res.on('finish', () => afterResponse(ip, rawPath, res.statusCode));
+-    const url = new URL(req.url, 'http://localhost');
++    // Adresse qui ne commence pas par un seul « / » (« //autre-site/… », « http://[ »…) : refus propre.
++    // Avant : erreur 500, ou un chemin analysé différemment par le pare-feu et par le routeur.
++    if (!/^\/(?!\/)/.test(String(req.url))) return send(res, 400, 'Requête invalide');
++    let url;
++    try { url = new URL(req.url, 'http://localhost'); } catch { return send(res, 400, 'Requête invalide'); }
+     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Méthode non autorisée');
+     return serveStatic(req, res, url.pathname);
+@@ -1615,15 +1812,24 @@
+ 
+ // Écriture groupée des visites + nettoyage quotidien des empreintes
+ setInterval(() => { if (visitsDirty) { visitsDirty = false; pruneVisits(); writeDb(); } }, 30 * 1000);
++setInterval(backupDb, 6 * HOUR).unref(); // copie de secours de la base
+ // Render / Docker envoient SIGTERM avant l'arrêt : on sauvegarde les visites en attente
+ for (const sig of ['SIGTERM', 'SIGINT']) {
+   process.on(sig, () => { try { if (visitsDirty) writeDb(); } catch (e) { /* */ } process.exit(0); });
+ }
++// Filet de sécurité : une erreur imprévue est notée dans les journaux au lieu d'arrêter la boutique
++process.on('unhandledRejection', (e) => console.error('Erreur non gérée :', e));
++process.on('uncaughtException', (e) => console.error('Erreur non gérée :', e));
+ 
++// Port déjà utilisé, droits insuffisants… : on s'arrête avec un message clair
++server.on('error', (e) => { console.error(`❌ Impossible de démarrer sur le port ${CFG.port} : ${e.message}`); process.exit(1); });
++
+ server.listen(CFG.port, () => {
+   console.log(`\n🛍️  Boutique : http://localhost:${CFG.port}`);
+   console.log(`🔐 Admin     : http://localhost:${CFG.port}/admin`);
+-  if (defaultPasswordInUse()) console.log('⚠️  Mot de passe admin par défaut (admin123) — changez ADMIN_PASSWORD dans .env (refusé en ligne)');
++  if (defaultPasswordInUse()) console.log('⚠️  Mot de passe admin par défaut (admin123) — accepté uniquement depuis cette machine : définissez ADMIN_PASSWORD');
++  else if (!authCustom() && envPassword()) console.log('🔑 Mot de passe admin : celui de la variable ADMIN_PASSWORD');
++  console.log(`💾 Données   : ${DATA_DIR}${SEC.onRender && !dataOnOwnDisk() ? ' — ⚠️  pas de disque persistant : tout est effacé à chaque redémarrage' : ''}`);
+   console.log(`🛡️  Sécurité  : IP lue via ${ipSource()} · admin ${allowlistActive() ? `réservé à ${allow.n} IP/plage(s)` : 'ouvert à toutes les IP (ajoutez les vôtres dans Admin → Sécurité)'}`);
+   console.log(`💬 WhatsApp  : mode "${CFG.wa.provider}"${db.settings.whatsapp ? ' → ' + db.settings.whatsapp : ' (numéro à définir dans l\'admin)'}\n`);
+   startBot();
+
+################ pages intégrées → app.js
+@@ -16,7 +16,7 @@
+   const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+   const haptic = (t = 'light') => { try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOccurred(t); } catch (e) { /* */ } };
+   const store = {
+-    get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
++    get(k, d) { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) ?? d) : d; } catch (e) { return d; } },
+     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* */ } },
+   };
+ 
+@@ -34,6 +34,14 @@
+     hidden: store.get('noticesHidden', []), // notifications fermées par le client
+     newsSeen: store.get('newsSeen', ''), // date de la dernière news lue
+   };
++  // Données enregistrées sur l'appareil abîmées ou modifiées : on repart d'un état propre
++  // (avant, l'app restait bloquée sur « Connexion impossible »)
++  const arr = (v) => (Array.isArray(v) ? v : []);
++  S.cart = arr(S.cart).filter((it) => it && typeof it.pid === 'string' && Number.isFinite(it.grams))
++    .map((it) => ({ pid: it.pid, grams: it.grams, qty: Math.min(99, Math.max(1, parseInt(it.qty, 10) || 1)) }));
++  S.hidden = arr(S.hidden).map(String);
++  S.newsSeen = typeof S.newsSeen === 'string' ? S.newsSeen : '';
++  if (typeof S.channel !== 'string') S.channel = 'whatsapp';
+ 
+   /* ---------------- thème ---------------- */
+   const hexRgb = (h) => { const n = parseInt(String(h).slice(1), 16); return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`; };
+@@ -153,7 +161,7 @@
+   }
+   // Notification « pop-up » : affichée une seule fois au démarrage
+   function showPopupNotice() {
+-    const seen = store.get('popupSeen', []);
++    const seen = arr(store.get('popupSeen', []));
+     const n = visibleNotices().find((x) => x.popup && !seen.includes(x.id));
+     if (!n || S.view !== 'home' || !$('#sheet').hidden) return;
+     store.set('popupSeen', seen.concat(n.id).slice(-50));
+@@ -290,7 +298,8 @@
+         <div class="empty glass"><div class="ico">🛒</div><h3>Votre panier est vide</h3><p>Découvrez nos produits et ajoutez vos favoris.</p>
+         <button class="btn" data-act="nav" data-view="home">Voir la boutique</button></div></div>`;
+     }
+-    const c = store.get('customer', {});
++    const saved = store.get('customer', {});
++    const c = saved && typeof saved === 'object' ? saved : {};
+     const tgUser = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+     const name = c.name || (tgUser ? [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') : '');
+     const missing = s.freeDeliveryFrom > 0 && t.delivery > 0 ? s.freeDeliveryFrom - t.subtotal : 0;
+@@ -386,6 +395,19 @@
+   function vSuccessWa() {
+     const o = S.order;
+     const auto = o.whatsappSent;
++    // Aucun canal configuré par la boutique : on n'annonce pas un envoi WhatsApp qui n'existe pas
++    if (!auto && !o.waLink) {
++      return `<div class="view"><div class="success glass">
++        <div class="check">✓</div>
++        <h2>Commande enregistrée !</h2>
++        <p>Référence <span class="oid">#${esc(o.orderId)}</span> · Total <span class="price">${eur(o.total)}</span></p>
++        <p>Votre commande est bien arrivée. La boutique vous recontacte très vite pour finaliser le paiement et la livraison.</p>
++        <div class="stack">
++          <button class="btn ghost" data-act="copy-order">📋 Copier le récapitulatif</button>
++          <button class="btn ghost" data-act="nav" data-view="home">Retour à la boutique</button>
++        </div>
++      </div></div>`;
++    }
+     return `<div class="view"><div class="success glass">
+       <div class="check">✓</div>
+       <h2>Commande ${auto ? 'envoyée' : 'enregistrée'} !</h2>
+@@ -571,10 +593,11 @@
+       if (S.taps.length >= 5) { S.taps = []; goAdmin(); }
+     },
+     'clear-search': (el, e) => { e.preventDefault(); S.q = ''; $('#search').value = ''; el.hidden = true; renderProducts(); },
+-    open: (el) => { const p = product(el.dataset.id); S.sheet = { pid: p.id, grams: minOpt(p).grams, qty: 1 }; haptic(); renderProductSheet(); },
++    open: (el) => { const p = product(el.dataset.id); if (!p) return; S.sheet = { pid: p.id, grams: minOpt(p).grams, qty: 1 }; haptic(); renderProductSheet(); },
+     'quick-add': (el, e) => {
+       e.stopPropagation();
+       const p = product(el.dataset.id);
++      if (!p) return;
+       if (p.options.length > 1) return A.open(el);
+       addToCart(p.id, p.options[0].grams, 1);
+     },
+@@ -672,9 +695,12 @@
+           channel: curChannel(),
+           optIn,
+           initData: (tg && tg.initData) || '',
++          total: totals().total, // total affiché : le serveur refuse si les prix ont changé entre-temps
+         }),
+       });
+       const j = await r.json().catch(() => ({}));
++      // 409 : un produit a disparu ou un prix a changé → on recharge la boutique, le panier se met à jour tout seul
++      if (r.status === 409) { await load(); throw new Error(j.error || 'Votre panier a été mis à jour'); }
+       if (!r.ok) throw new Error(j.error || 'Erreur lors de la commande');
+       S.order = j;
+       S.cart = [];
+@@ -686,8 +712,8 @@
+     } catch (err) {
+       toast(err.message, true);
+       try { tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('error'); } catch (er) { /* */ }
+-      btn.disabled = false;
+-      btn.outerHTML = orderBtnHtml(totals().total);
++      const cur = $('#orderBtn'); // le bouton a pu être redessiné entre-temps
++      if (cur) { cur.disabled = false; cur.outerHTML = orderBtnHtml(totals().total); }
+     } finally {
+       S.busy = false;
+     }
+
+################ pages intégrées → admin.js
+@@ -46,8 +46,8 @@
+       body: body !== undefined ? JSON.stringify(body) : undefined,
+     });
+     const j = await r.json().catch(() => ({}));
+-    if (r.status === 401 && url !== '/api/admin/login') { logout(); throw new Error('Session expirée, reconnectez-vous'); }
+-    if (!r.ok) throw new Error(j.error || 'Erreur ' + r.status);
++    if (r.status === 401 && url !== '/api/admin/login') { logout(); throw Object.assign(new Error('Session expirée, reconnectez-vous'), { status: 401 }); }
++    if (!r.ok) throw Object.assign(new Error(j.error || 'Erreur ' + r.status), { status: r.status });
+     return j;
+   }
+ 
+@@ -124,7 +124,16 @@
+ 
+   async function boot() {
+     if (!TOKEN && !(await tgLogin())) return renderLogin();
+-    try { D = await api('GET', '/api/admin/data'); } catch (e) { return; }
++    try { D = await api('GET', '/api/admin/data'); } catch (e) {
++      if (e.status === 401) return; // déjà géré : retour à l'écran de connexion
++      // Avant, toute autre erreur laissait une page blanche sans explication
++      if (e.status === 403 || e.status === 404) { TOKEN = ''; store.set('adm_token', ''); return renderLogin(); }
++      root.innerHTML = `<div class="login"><div class="card login-card" style="text-align:center">
++        <div class="login-ico">📡</div><p style="margin:0 0 16px">${esc(e.status === 429 ? e.message : 'Connexion au serveur impossible. Vérifiez votre connexion puis réessayez.')}</p>
++        <button class="btn block" id="retry">Réessayer</button></div></div>`;
++      $('#retry').onclick = boot;
++      return;
++    }
+     renderShell();
+   }
+ 
+@@ -132,7 +141,9 @@
+   function renderShell() {
+     root.innerHTML = `<header class="top"><span class="brand">${esc(D.settings.shopName)}</span><span class="muted">· Admin</span><span class="sp"></span>
+       <a class="btn ghost sm" href="/" ${inTelegram() ? '' : 'target="_blank"'}>${inTelegram() ? '← Boutique' : 'Voir la boutique ↗'}</a><button class="btn ghost sm" id="logout">Déconnexion</button></header>
+-      <nav class="tabs" id="tabs"></nav><main class="wrap" id="main"></main>`;
++      <nav class="tabs" id="tabs"></nav>
++      ${D.ephemeral ? '<div class="warnbox" style="margin:14px 20px 0">💾 <b>Stockage temporaire.</b> Cet hébergement n\'a pas de disque persistant : commandes, clients, images et réglages enregistrés ici seront effacés au prochain redémarrage du service. Téléchargez régulièrement la liste des clients, ou ajoutez un disque Render monté sur le dossier <code>data</code>.</div>' : ''}
++      <main class="wrap" id="main"></main>`;
+     $('#logout').onclick = logout;
+     renderTabs();
+     renderTab();
+@@ -300,7 +311,7 @@
+         <div class="grid">
+           <div class="f"><label>Numéro de téléphone</label><input class="in" id="cr-phone" type="tel" value="${esc((D.credentials && D.credentials.phone) || '')}" placeholder="+212 6 00 00 00 00"><small>Laissez vide pour ne pas demander de numéro à la connexion.</small></div>
+           <div class="f"><label>Mot de passe actuel *</label><input class="in" id="cr-cur" type="password" autocomplete="current-password"></div>
+-          <div class="f"><label>Nouveau mot de passe</label><input class="in" id="cr-new" type="password" autocomplete="new-password" placeholder="6 caractères minimum"><small>Laissez vide pour garder le mot de passe actuel.</small></div>
++          <div class="f"><label>Nouveau mot de passe</label><input class="in" id="cr-new" type="password" autocomplete="new-password" placeholder="10 caractères minimum"><small>Laissez vide pour garder le mot de passe actuel.</small></div>
+           <div class="f"><label>Confirmer le nouveau mot de passe</label><input class="in" id="cr-conf" type="password" autocomplete="new-password"></div>
+         </div>
+         <div class="warnbox" style="margin:14px 0 0">Après le changement, vous resterez connecté ici, mais toutes les autres sessions ouvertes seront déconnectées.<br>
+@@ -458,8 +469,11 @@
+     $$('[data-dup]').forEach((b) => {
+       b.onclick = async () => {
+         const p = D.products.find((x) => x.id === b.dataset.dup);
+-        await saveProducts([...D.products, { ...p, id: '', name: p.name + ' (copie)', active: false }], 'Produit dupliqué (masqué) ✓');
+-        tProducts(main);
++        if (!p) return;
++        try {
++          await saveProducts([...D.products, { ...p, id: '', name: (p.name + ' (copie)').slice(0, 80), active: false }], 'Produit dupliqué (masqué) ✓');
++          tProducts(main);
++        } catch (e) { toast(e.message, true); }
+       };
+     });
+   }
+@@ -534,7 +548,8 @@
+       lab.textContent = '🎬 Importer';
+     };
+     $('#optadd').onclick = () => { $('#opts').insertAdjacentHTML('beforeend', optRow({ grams: '', price: '' })); };
+-    box.addEventListener('click', (e) => { const d = e.target.closest('[data-optdel]'); if (d) d.closest('[data-opt]').remove(); });
++    // (un seul écouteur, posé sur la liste : avant, il s'en ajoutait un de plus à chaque ouverture de fiche)
++    $('#opts').onclick = (e) => { const d = e.target.closest('[data-optdel]'); if (d) d.closest('[data-opt]').remove(); };
+     if (!isNew) {
+       $('#pdel').onclick = async () => {
+         if (!confirm(`Supprimer « ${p.name} » ?`)) return;
+@@ -613,7 +628,10 @@
+     let data;
+     try { data = await api('GET', '/api/admin/orders'); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+     const { orders, statuses } = data;
+-    const ca = orders.filter((o) => o.status !== 'annulée').reduce((a, o) => a + o.total, 0);
++    // Numéro du client pour les liens WhatsApp / Signal : l'indicatif réglé dans Général (et non plus toujours 33)
++    const cc = String(D.settings.countryCode || '33').replace(/\D/g, '') || '33';
++    const intl = (o) => String(o.customer.phoneIntl || o.customer.phone || '').replace(/\D/g, '').replace(/^00/, '').replace(/^0/, cc);
++    const ca =orders.filter((o) => o.status !== 'annulée').reduce((a, o) => a + o.total, 0);
+     main.innerHTML = `<div class="sec card" style="display:flex;gap:24px;flex-wrap:wrap">
+         <div><div class="muted">Commandes</div><div style="font:900 26px Orbitron">${orders.length}</div></div>
+         <div><div class="muted">Nouvelles</div><div style="font:900 26px Orbitron;color:var(--accent)">${orders.filter((o) => o.status === 'nouvelle').length}</div></div>
+@@ -624,13 +642,13 @@
+         <div class="oh"><b>#${esc(o.id)}</b><span class="st st-${esc(o.status)}">${esc(o.status)}</span><span class="muted">${new Date(o.createdAt).toLocaleString('fr-FR')}</span><span class="sp"></span>
+           <span class="flag">${o.channel === 'signal' ? '🔵 Signal (client)' : o.delivered && o.delivered.whatsapp ? '✅ WhatsApp auto' : '🔗 WhatsApp via lien client'}${o.delivered && o.delivered.telegram ? ' · ✅ Telegram' : ''}</span>
+           <select class="in" style="width:auto;min-height:34px;padding:4px 8px" data-status="${esc(o.id)}">${statuses.map((s) => `<option ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+-        <div class="cust"><span>👤 ${esc(o.customer.name)}</span><span>📞 ${esc(o.customer.phone)}</span>${o.customer.address ? `<span>📍 ${esc(o.customer.address)}</span>` : ''}${o.telegram ? `<span>✈️ ${o.telegram.username ? '@' + esc(o.telegram.username) : esc(o.telegram.name)} (${o.telegram.id})</span>` : ''}${o.customer.note ? `<span>📝 ${esc(o.customer.note)}</span>` : ''}</div>
++        <div class="cust"><span>👤 ${esc(o.customer.name)}</span><span>📞 ${esc(o.customer.phone)}</span>${o.customer.address ? `<span>📍 ${esc(o.customer.address)}</span>` : ''}${o.telegram ? `<span>✈️ ${o.telegram.username ? '@' + esc(o.telegram.username) : esc(o.telegram.name)} (${esc(o.telegram.id)})</span>` : ''}${o.customer.note ? `<span>📝 ${esc(o.customer.note)}</span>` : ''}</div>
+         <table>${o.items.map((it) => `<tr><td>${esc(it.name)} — <span class="g">${g(it.grams)}</span> × ${it.qty}</td><td class="e">${eur(it.lineTotal)}</td></tr>`).join('')}
+           <tr><td class="muted">Livraison</td><td>${o.delivery ? eur(o.delivery) : 'offerte'}</td></tr>
+           <tr><td><b>Total</b> · <span class="g">${g(o.totalGrams)}</span></td><td class="e" style="font-size:16px">${eur(o.total)}</td></tr></table>
+         <div class="actions" style="margin-top:8px">
+-          <a class="btn ghost sm" target="_blank" rel="noopener" href="https://wa.me/${esc(String(o.customer.phoneIntl || o.customer.phone).replace(/\D/g, '').replace(/^0/, '33'))}">💬 WhatsApp client</a>
+-          <a class="btn ghost sm" target="_blank" rel="noopener" href="https://signal.me/#p/+${esc(String(o.customer.phoneIntl || o.customer.phone).replace(/\D/g, '').replace(/^0/, '33'))}">🔵 Signal client</a>
++          <a class="btn ghost sm" target="_blank" rel="noopener noreferrer" href="https://wa.me/${esc(intl(o))}">💬 WhatsApp client</a>
++          <a class="btn ghost sm" target="_blank" rel="noopener noreferrer" href="https://signal.me/#p/+${esc(intl(o))}">🔵 Signal client</a>
+           <button class="btn danger sm" data-odel="${esc(o.id)}">Supprimer</button></div>
+       </div>`).join('') || '<div class="sec card empty">Aucune commande pour le moment.</div>'}`;
+     $('#refresh').onclick = () => tOrders(main);
+@@ -668,6 +686,7 @@
+     main.innerHTML = `
+       ${!s.active && !s.allowlistOff ? '<div class="warnbox">⚠️ L\'admin est accessible depuis <b>n\'importe quelle IP</b>. Ajoutez votre IP ci-dessous pour être le seul à pouvoir l\'ouvrir.</div>' : ''}
+       ${s.allowlistOff ? '<div class="warnbox">⚠️ Filtrage IP désactivé par la variable <code>ADMIN_IP_ALLOWLIST=off</code> (mode secours).</div>' : ''}
++      ${s.proxySuspected ? '<div class="warnbox">⚠️ Un proxy semble placé devant le serveur sans être déclaré : tous les visiteurs sont vus avec la même adresse IP, donc les limites et la liste d\'IP ne fonctionnent pas correctement. Ajoutez la variable <code>TRUSTED_PROXY_HOPS=1</code> chez votre hébergeur, puis redémarrez.</div>' : ''}
+       ${s.loginLocked ? `<div class="warnbox">🔒 Connexion par mot de passe suspendue jusqu'à ${esc(secDt(s.loginLocked))} (attaque détectée).</div>` : ''}
+       <div class="kpis">
+         ${kpi('Requêtes bloquées', s.stats.blocked, 'depuis le ' + esc(secDt(s.stats.since)))}
+@@ -704,7 +723,7 @@
+       <div class="sec card"><h2>🔐 Sessions et limites</h2>
+         <div class="status-list">
+           ${item('ok', 'Sessions admin ouvertes : ' + esc(s.sessions), `Durée max ${esc(s.limits.sessionHours)} h, déconnexion après ${esc(s.limits.idleHours)} h d'inactivité`)}
+-          ${item('ok', 'Limites de débit actives', `${esc(s.limits.perMinute)} requêtes/min par IP · API ${esc(s.limits.apiPerMinute)}/min · admin ${esc(s.limits.adminPer5Min)}/5 min · ${esc(s.limits.loginFails)} échecs de connexion = bannissement`)}
++          ${item('ok', 'Limites de débit actives', `${esc(s.limits.perMinute)} requêtes/min par IP · API ${esc(s.limits.apiPerMinute)}/min · admin ${esc(s.limits.adminPer5Min)}/5 min · ${esc(s.limits.ordersPerHour)} commandes/h au total · ${esc(s.limits.loginFails)} échecs de connexion = bannissement`)}
+           ${item('ok', 'En-têtes de sécurité', 'CSP, HSTS, anti-clickjacking, Referrer-Policy, Permissions-Policy, nosniff')}
+         </div>
+         <div class="actions"><button class="btn ghost" id="logoutOthers">Déconnecter les autres sessions</button></div>
+@@ -716,7 +735,8 @@
+         <div class="actions"><button class="btn ghost" id="secrefresh">↻ Actualiser</button></div>
+       </div>`;
+ 
+-    const readIps = () => $('#iprows [data-i]').map((r) => ({ ip: $('[data-ip]', r).value.trim(), label: $('[data-label]', r).value.trim(), added: (ips[r.dataset.i] || {}).added || '' }));
++    // ($$ et non $ : avec $, tous les boutons de cet onglet — ajouter, retirer, enregistrer, bannir — plantaient)
++    const readIps = () => $$('#iprows [data-i]').map((r) => ({ ip: $('[data-ip]', r).value.trim(), label: $('[data-label]', r).value.trim(), added: (ips[r.dataset.i] || {}).added || '' }));
+     $('#ipadd').onclick = () => renderSecurity(main, s, [...readIps(), { ip: '', label: '' }]);
+     $('#ipme').onclick = () => {
+       const cur = readIps();
+@@ -768,7 +788,8 @@
+     const wa = s.whatsapp;
+     const waAuto = wa.provider === 'callmebot' ? wa.callmebotKey : wa.provider === 'cloud' ? wa.cloud : false;
+     main.innerHTML = `<div class="sec card" style="padding:12px 16px;margin-bottom:16px"><span class="muted">Version de l'application :</span> <b>${esc(s.version || '?')}</b></div>
+-      ${s.defaultPassword ? '<div class="warnbox">⚠️ Vous utilisez le mot de passe admin par défaut. Définissez <code>ADMIN_PASSWORD</code> dans le fichier <code>.env</code> puis redémarrez le serveur.</div>' : ''}
++      ${s.defaultPassword ? '<div class="warnbox">⚠️ Vous utilisez le mot de passe admin par défaut (accepté uniquement depuis cette machine). Définissez <code>ADMIN_PASSWORD</code> dans le fichier <code>.env</code> ou chez votre hébergeur, puis redémarrez le serveur.</div>' : ''}
++      ${s.passwordSource === 'embedded' ? '<div class="warnbox">🔑 Le mot de passe en vigueur est celui intégré au fichier <code>server.js</code> : son empreinte est lisible par toute personne ayant accès au dépôt GitHub. Gardez ce dépôt <b>privé</b> et définissez <code>ADMIN_PASSWORD</code> chez votre hébergeur (il remplace alors le mot de passe intégré), ou changez-le dans l\'onglet Général.</div>' : ''}
+       <div class="sec card"><h2>État des connexions</h2><p class="hint">Ces réglages se font dans le fichier <code>.env</code> (voir README).</p>
+       <div class="status-list">
+         ${item(s.bot ? 'ok' : s.botTokenSet ? 'ko' : 'mid', 'Bot Telegram', s.bot ? `Connecté : <a href="https://t.me/${esc(s.bot.username)}" target="_blank">@${esc(s.bot.username)}</a>` : s.botTokenSet ? 'Token invalide ou Telegram injoignable' : 'BOT_TOKEN non défini')}
+@@ -778,7 +799,11 @@
+           ? 'Mode « lien » : le client envoie le récapitulatif pré-rempli en un clic. Pour un envoi 100 % automatique, configurez CallMeBot ou WhatsApp Cloud API.'
+           : waAuto ? `Automatique via ${wa.provider === 'cloud' ? 'WhatsApp Cloud API' : 'CallMeBot'}` : `Mode ${esc(wa.provider)} sélectionné mais identifiants manquants`)}
+         ${item(s.signal && s.signal.link ? 'ok' : 'mid', 'Commandes via Signal', s.signal && s.signal.link ? `Actif : ${esc(s.signal.link)}${s.signal.channels.signal ? '' : ' (désactivé dans Général)'}` : 'Optionnel : renseignez votre numéro Signal dans l\'onglet Général')}
++        ${item(!s.storage ? 'mid' : s.storage.onRender && !s.storage.ownDisk ? 'ko' : 'ok', 'Stockage des données', !s.storage ? '—' : s.storage.onRender && !s.storage.ownDisk ? 'Temporaire : effacé à chaque redémarrage (ajoutez un disque Render monté sur le dossier data)' : s.storage.ownDisk ? 'Disque persistant détecté ✓ (base et fichiers importés)' : 'Dossier local du serveur')}
++        ${item(s.alerts ? 'ok' : 'mid', 'Alertes de sécurité sur Telegram', s.alerts ? 'Activées : connexion par mot de passe, échecs répétés' : 'Optionnel : définissez BOT_TOKEN et TELEGRAM_ADMIN_CHAT_ID pour être prévenu de chaque connexion')}
+         ${item(s.adminChatId ? 'ok' : 'mid', 'Copie des commandes sur Telegram', s.adminChatId ? 'Activée' : 'Optionnel : envoyez /id au bot et copiez la valeur dans TELEGRAM_ADMIN_CHAT_ID')}
++        ${item(s.passwordSource === 'panel' || s.passwordSource === 'env' ? 'ok' : s.passwordSource === 'embedded' ? 'mid' : 'ko', 'Mot de passe admin',
++          { panel: 'Choisi depuis ce panel (onglet Général)', env: 'Variable ADMIN_PASSWORD de l\'hébergeur', embedded: 'Mot de passe intégré au fichier server.js', default: 'Mot de passe par défaut : à changer' }[s.passwordSource] || '—')}
+         ${item(s.requireTelegram ? 'ok' : 'mid', 'Commandes réservées à Telegram', s.requireTelegram ? 'Oui (signature Telegram vérifiée)' : 'Non — la boutique fonctionne aussi dans un navigateur')}
+       </div>
+       <div class="actions"><button class="btn" id="test">📨 Envoyer un message de test</button></div></div>`;
+@@ -814,8 +839,8 @@
+         <div class="chart-x"><span>${dShort(st.last30[0].day)}</span><span>${dShort(st.last30[15].day)}</span><span>Aujourd'hui</span></div>
+       </div>
+       <div class="sec card"><h2>Détail par jour</h2>
+-        <table class="tbl"><tr><th>Jour</th><th>Visiteurs</th><th>dont Telegram</th><th>Ouvertures</th></tr>
+-        ${st.last30.slice().reverse().map((d) => `<tr><td>${new Date(d.day + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })}</td><td><b>${d.u}</b></td><td>${d.t}</td><td>${d.v}</td></tr>`).join('')}</table>
++        <div class="tbl-wrap"><table class="tbl"><tr><th>Jour</th><th>Visiteurs</th><th>dont Telegram</th><th>Ouvertures</th></tr>
++        ${st.last30.slice().reverse().map((d) => `<tr><td>${new Date(d.day + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })}</td><td><b>${d.u}</b></td><td>${d.t}</td><td>${d.v}</td></tr>`).join('')}</table></div>
+         <p class="hint" style="margin-top:12px">Total depuis le ${dShort(st.total.since)} : ${nf(st.total.views)} ouvertures · Fuseau : ${esc(st.tz)}</p>
+       </div>`;
+     $('#srefresh').onclick = () => tStats(main);
+@@ -885,11 +910,13 @@
+ 
+   /* ================= CLIENTS ================= */
+   let cFilter = { q: '', from: '', to: '', optIn: false };
+-  async function tCustomers(main) {
+-    main.innerHTML = '<div class="empty">Chargement…</div>';
+-    let data;
+-    const qs = new URLSearchParams({ from: cFilter.from, to: cFilter.to, optIn: cFilter.optIn ? 'true' : '' });
+-    try { data = await api('GET', '/api/admin/customers?' + qs); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
++  async function tCustomers(main, cached) {
++    let data = cached;
++    if (!data) {
++      main.innerHTML = '<div class="empty">Chargement…</div>';
++      const qs = new URLSearchParams({ from: cFilter.from, to: cFilter.to, optIn: cFilter.optIn ? 'true' : '' });
++      try { data = await api('GET', '/api/admin/customers?' + qs); } catch (e) { main.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
++    }
+     const q = cFilter.q.toLowerCase().replace(/\s/g, '');
+     const rows = data.customers.filter((c) => !q || (c.name + c.phone + (c.telegram || '')).toLowerCase().replace(/\s/g, '').includes(q));
+     const dt = (iso) => new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+@@ -922,9 +949,9 @@
+       <div class="sec card">
+         <div class="bar"><input class="in" id="cq" placeholder="Rechercher un nom, un numéro…" value="${esc(cFilter.q)}"><button class="btn ghost sm" id="crefresh">↻ Actualiser</button></div>
+         ${groups.map((gr) => `<p class="lab" style="margin:14px 0 6px;text-transform:capitalize">${esc(gr.day)} · ${gr.items.length}</p>
+-          <table class="tbl"><tr><th>Téléphone</th><th>Nom</th><th>Commandes</th><th>Total</th><th>Dernière</th><th>Canal</th><th></th></tr>
++          <div class="tbl-wrap"><table class="tbl"><tr><th>Téléphone</th><th>Nom</th><th>Commandes</th><th>Total</th><th>Dernière</th><th>Canal</th><th></th></tr>
+           ${gr.items.map((c) => `<tr><td><b>${esc(c.phone)}</b>${c.optIn ? ' <span title="Accepte les offres">✉️</span>' : ''}</td><td>${esc(c.name)}${c.telegram ? `<br><small class="muted">${esc(c.telegram)}</small>` : ''}</td><td>${c.orders}</td><td class="e">${eur(c.total)}</td><td>${dt(c.lastSeen)}</td><td>${c.channel === 'signal' ? '🔵 Signal' : c.channel === 'whatsapp' ? '💬 WhatsApp' : '—'}</td>
+-            <td><button class="btn danger sm" data-cdel="${esc(c.phone)}" title="Supprimer ce numéro">✕</button></td></tr>`).join('')}</table>`).join('') || '<div class="empty">Aucun client pour ces filtres.</div>'}
++            <td><button class="btn danger sm" data-cdel="${esc(c.phone)}" title="Supprimer ce numéro">✕</button></td></tr>`).join('')}</table></div>`).join('') || '<div class="empty">Aucun client pour ces filtres.</div>'}
+         ${data.count > data.customers.length ? `<p class="hint">Affichage limité aux ${data.customers.length} plus récents — le téléchargement contient les ${data.count}.</p>` : ''}
+       </div>`;
+     const refresh = () => tCustomers(main);
+@@ -932,7 +959,9 @@
+     $('#cto').onchange = (e) => { cFilter.to = e.target.value; refresh(); };
+     $('#coptin').onchange = (e) => { cFilter.optIn = e.target.checked; refresh(); };
+     $('#crefresh').onclick = refresh;
+-    $('#cq').oninput = (e) => { cFilter.q = e.target.value; const pos = e.target.selectionStart; tCustomers(main).then(() => { const n = $('#cq'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }); };
++    // La recherche filtre la liste déjà chargée (avant : un appel au serveur à chaque lettre tapée,
++    // de quoi atteindre la limite de débit de l'admin en cherchant un nom)
++    $('#cq').oninput = (e) => { cFilter.q = e.target.value; const pos = e.target.selectionStart; tCustomers(main, data); const n = $('#cq'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } };
+     $$('[data-exp]').forEach((b) => { b.onclick = (e) => withBusy(e.currentTarget, () => downloadExport(b.dataset.exp)); });
+     $$('[data-cdel]').forEach((b) => {
+       b.onclick = async () => {
+
+################ pages intégrées → admin.css
+@@ -153,3 +153,7 @@
+ .tbl th { text-align: left; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+ .tbl td { padding: 7px 8px; border-bottom: 1px dashed var(--line); vertical-align: top; }
+ @media (max-width: 640px) { .tbl th:nth-child(5), .tbl td:nth-child(5) { display: none; } .chart { height: 130px; } }
++/* Tableaux plus larges que l'écran (téléphone) : ils défilent dans leur cadre au lieu d'élargir toute la page */
++.tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
++/* Téléphone : le nom de la boutique passe sur sa propre ligne, les boutons ne dépassent plus de l'écran */
++@media (max-width: 600px) { .top { flex-wrap: wrap; gap: 8px; } .top .brand { flex: 1 1 100%; font-size: 16px; overflow-wrap: anywhere; } .top .sp { display: none; } .top .btn { flex: 1; justify-content: center; text-align: center; } }
+
+################ render.yaml, .gitignore, .env.example : nouveaux contenus dans le dossier

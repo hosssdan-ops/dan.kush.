@@ -1,0 +1,39 @@
+# Configuration Render (New → Blueprint) — langage, commandes, sonde de santé et variables
+services:
+  - type: web
+    name: les-epices
+    runtime: node
+    plan: free
+    buildCommand: echo "aucune dependance a installer"
+    startCommand: node server.js
+    # Render interroge cette adresse avant de basculer sur une nouvelle version : un déploiement cassé n'est pas mis en ligne
+    healthCheckPath: /healthz
+    envVars:
+      - key: TZ
+        value: Europe/Paris
+      # « sync: false » = valeur secrète saisie dans Render à la création, jamais écrite dans ce fichier ni sur GitHub
+      - key: ADMIN_PASSWORD # OBLIGATOIRE : votre mot de passe admin (10 caractères au moins). Plus aucun mot de passe n'est écrit dans server.js
+        sync: false
+      - key: ADMIN_PHONE # numéro demandé à la connexion, en plus du mot de passe (ex. +212612345678)
+        sync: false
+      - key: BOT_TOKEN # token du bot donné par @BotFather
+        sync: false
+      - key: TELEGRAM_ADMIN_CHAT_ID # copie des commandes + alertes de connexion sur votre Telegram (envoyez /id au bot)
+        sync: false
+      # Liste d'IP de l'admin : après le premier déploiement, ouvrez Admin → Sécurité, relevez « Votre IP actuelle »,
+      # puis retirez les « # » des 2 lignes ci-dessous et saisissez-la dans Render (sinon la liste du panel est effacée à chaque redémarrage).
+      # - key: ADMIN_ALLOWED_IPS
+      #   sync: false
+      # Double authentification : un code reçu sur Telegram est demandé après le mot de passe.
+      # À activer une fois BOT_TOKEN et TELEGRAM_ADMIN_CHAT_ID renseignés : retirez les « # » des 2 lignes ci-dessous.
+      # - key: ADMIN_2FA
+      #   value: "on"
+      # WEBAPP_URL est inutile sur Render : l'adresse du service est lue automatiquement (RENDER_EXTERNAL_URL).
+      # Ne l'ajoutez que si vous utilisez votre propre nom de domaine.
+
+    # Disque persistant (offres payantes) : sans lui, commandes, clients, images et réglages sont effacés à chaque
+    # redémarrage. Pour l'activer : retirez les « # » des 4 lignes ci-dessous et remplacez « plan: free » par « plan: starter ».
+    # disk:
+    #   name: donnees
+    #   mountPath: /opt/render/project/src/data
+    #   sizeGB: 1
